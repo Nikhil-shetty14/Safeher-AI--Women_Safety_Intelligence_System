@@ -17,8 +17,7 @@ import {
   FlatList,
   Modal,
 } from 'react-native';
-import MapView, { Marker, Circle, Polyline, UrlTile, Region, PROVIDER_GOOGLE } from 'react-native-maps';
-import { SafeHerWebMap, SafeHerWebMapRef } from '../components/SafeHerWebMap';
+import { SafeHerWebMap, SafeHerWebMapRef, MapRegion } from '../components/SafeHerWebMap';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import { useAuth } from '../context/AuthContext';
@@ -150,25 +149,34 @@ function MapScreen() {
 
   // ─── Pulsing Animations ───────────────────────────────
   useEffect(() => {
-    Animated.loop(
+    const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, { toValue: 1.25, duration: 1200, useNativeDriver: true }),
         Animated.timing(pulseAnim, { toValue: 1, duration: 1200, useNativeDriver: true }),
       ])
-    ).start();
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+    };
   }, [pulseAnim]);
 
   useEffect(() => {
+    let sosLoop: Animated.CompositeAnimation | null = null;
     if (sosTriggered) {
-      Animated.loop(
+      sosLoop = Animated.loop(
         Animated.sequence([
           Animated.timing(sosBorderAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
           Animated.timing(sosBorderAnim, { toValue: 0.2, duration: 700, useNativeDriver: true }),
         ])
-      ).start();
+      );
+      sosLoop.start();
     } else {
       sosBorderAnim.setValue(0);
     }
+    return () => {
+      sosLoop?.stop();
+    };
   }, [sosTriggered, sosBorderAnim]);
 
   // ─── Reverse Geocoding with Mapbox ─────────────────────
@@ -756,7 +764,7 @@ function MapScreen() {
   };
 
   // ─── Default Regional Coordinates Fallback ───────────
-  const DEFAULT_INITIAL_REGION: Region = useMemo(
+  const DEFAULT_INITIAL_REGION: MapRegion = useMemo(
     () => ({
       latitude: 12.9716,
       longitude: 77.5946,
@@ -767,7 +775,7 @@ function MapScreen() {
   );
 
   // ─── Memoized Active Region ───────────────────────────
-  const initialRegion: Region = useMemo(() => {
+  const initialRegion: MapRegion = useMemo(() => {
     if (location) {
       return {
         latitude: location.latitude,
@@ -781,7 +789,7 @@ function MapScreen() {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+      <StatusBar barStyle="light-content" />
 
       {/* ─── Non-Blocking Floating GPS Status Overlays ──── */}
       {!location && !permissionDenied && (

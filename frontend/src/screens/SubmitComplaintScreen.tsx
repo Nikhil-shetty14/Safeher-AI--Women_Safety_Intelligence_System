@@ -41,7 +41,7 @@ export default function SubmitComplaintScreen({ navigation }: any) {
 
   const handlePickMedia = async () => {
     let result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.All,
+      mediaTypes: ['images', 'videos'],
       allowsMultipleSelection: true,
       quality: 0.8,
     });

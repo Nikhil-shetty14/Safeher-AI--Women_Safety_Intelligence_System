@@ -87,6 +87,7 @@ export const SafeHerWebMap = forwardRef<SafeHerWebMapRef, SafeHerWebMapProps>(
   ) => {
     const webViewRef = useRef<WebView>(null);
     const [isLoaded, setIsLoaded] = useState(false);
+    const [webViewKey, setWebViewKey] = useState(0);
 
     // Delta to Leaflet zoom level approximation
     const deltaToZoom = (delta?: number): number => {
@@ -149,6 +150,7 @@ export const SafeHerWebMap = forwardRef<SafeHerWebMapRef, SafeHerWebMapProps>(
       webViewRef.current?.injectJavaScript(script);
     }, [
       isLoaded,
+      webViewKey,
       location,
       sosTriggered,
       dangerZones,
@@ -302,13 +304,26 @@ export const SafeHerWebMap = forwardRef<SafeHerWebMapRef, SafeHerWebMapProps>(
     var currentTileUrl = "${tileUrl}";
     var currentCssFilter = "${cssFilter}";
     var currentMapStyle = "${mapStyle}";
+    var _hasCenteredOnUser = false;
+    var _tileErrorSwitched = false;
 
     function createTileLayer(url) {
       var options = { maxZoom: 19, keepBuffer: 4, updateWhenIdle: false };
       if (url.indexOf('{s}') !== -1) {
         options.subdomains = ['a', 'b', 'c', 'd'];
       }
-      return L.tileLayer(url, options);
+      var layer = L.tileLayer(url, options);
+      layer.on('tileerror', function() {
+        if (!_tileErrorSwitched && url.indexOf('openstreetmap.org') === -1) {
+          _tileErrorSwitched = true;
+          if (map && tileLayer && map.hasLayer(tileLayer)) {
+            map.removeLayer(tileLayer);
+          }
+          tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, keepBuffer: 4 }).addTo(map);
+          tileLayer.bringToBack();
+        }
+      });
+      return layer;
     }
 
     function initMap() {
@@ -400,6 +415,10 @@ export const SafeHerWebMap = forwardRef<SafeHerWebMapRef, SafeHerWebMapProps>(
 
         if (!userMarker) {
           userMarker = L.marker([uLat, uLng], { icon: userIcon, zIndexOffset: 1000 }).addTo(map);
+          if (!_hasCenteredOnUser) {
+            _hasCenteredOnUser = true;
+            map.setView([uLat, uLng], map.getZoom());
+          }
         } else {
           userMarker.setLatLng([uLat, uLng]);
           userMarker.setIcon(userIcon);
@@ -561,12 +580,16 @@ export const SafeHerWebMap = forwardRef<SafeHerWebMapRef, SafeHerWebMapProps>(
     return (
       <View style={[styles.container, style]}>
         <WebViewComponent
+          key={webViewKey}
           ref={webViewRef}
           originWhitelist={['*']}
           source={{ html: htmlContent }}
           style={styles.webview}
           javaScriptEnabled={true}
           domStorageEnabled={true}
+          androidLayerType="hardware"
+          mixedContentMode="always"
+          setSupportMultipleWindows={false}
           scrollEnabled={false}
           bounces={false}
           overScrollMode="never"
@@ -574,6 +597,10 @@ export const SafeHerWebMap = forwardRef<SafeHerWebMapRef, SafeHerWebMapProps>(
           showsVerticalScrollIndicator={false}
           onMessage={handleMessage}
           onLoadEnd={() => setIsLoaded(true)}
+          onRenderProcessGone={() => {
+            setIsLoaded(false);
+            setWebViewKey((k) => k + 1);
+          }}
         />
         {!isLoaded && (
           <View style={styles.loadingOverlay}>
@@ -590,8 +617,9 @@ SafeHerWebMap.displayName = 'SafeHerWebMap';
 
 const styles = StyleSheet.create({
   container: {
-    ...(StyleSheet.absoluteFill as any),
+    flex: 1,
     backgroundColor: '#0A0614',
+    overflow: 'hidden',
   },
   webview: {
     flex: 1,

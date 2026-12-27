@@ -16,6 +16,7 @@ import {
   Dimensions,
 } from 'react-native';
 import MapView, { Marker, Circle } from 'react-native-maps';
+import Constants from 'expo-constants';
 import { Ionicons } from '@expo/vector-icons';
 import LottieView from 'lottie-react-native';
 import * as Location from 'expo-location';
@@ -86,6 +87,8 @@ export default function SOSScreen({ navigation, route }: any) {
   const photoIntervalRef = useRef<any>(null);
   const photoCountRef = useRef(0);
   const voiceTimerRef = useRef<any>(null);
+  const accelSubRef = useRef<{ remove: () => void } | null>(null);
+  const shakeResetTimerRef = useRef<any>(null);
 
   // Camera & Audio
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -94,12 +97,16 @@ export default function SOSScreen({ navigation, route }: any) {
 
   // Continuous Pulse Animation for SOS active / idle
   useEffect(() => {
-    Animated.loop(
+    const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, { toValue: 1.08, duration: 1000, useNativeDriver: true }),
         Animated.timing(pulseAnim, { toValue: 1, duration: 1000, useNativeDriver: true }),
       ])
-    ).start();
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+    };
   }, []);
 
   // Initial Load & Listeners
@@ -113,7 +120,9 @@ export default function SOSScreen({ navigation, route }: any) {
     }
 
     return () => {
-      Accelerometer.removeAllListeners();
+      accelSubRef.current?.remove();
+      accelSubRef.current = null;
+      if (shakeResetTimerRef.current) clearTimeout(shakeResetTimerRef.current);
       if (countdownRef.current) clearInterval(countdownRef.current);
       if (photoIntervalRef.current) clearInterval(photoIntervalRef.current);
       if (sosLiveIntervalRef.current) clearInterval(sosLiveIntervalRef.current);
@@ -209,7 +218,7 @@ export default function SOSScreen({ navigation, route }: any) {
               risk_factors: riskRes.data.risk_factors || [],
             });
           }
-        } catch {}
+        } catch { }
 
         // Fetch Nearest Emergency Services
         try {
@@ -217,7 +226,7 @@ export default function SOSScreen({ navigation, route }: any) {
           if (servRes.data?.services) {
             setNearbyServices(servRes.data.services.slice(0, 4));
           }
-        } catch {}
+        } catch { }
       }
     } catch (err) {
       console.warn('[SOSScreen] Location fetch failed:', err);
@@ -235,6 +244,8 @@ export default function SOSScreen({ navigation, route }: any) {
 
   // Shake Detection Logic
   const setupShakeDetection = () => {
+    accelSubRef.current?.remove();
+    accelSubRef.current = null;
     if (!user?.safety_preferences?.shake_detection) return;
 
     let lastShake = 0;
@@ -242,7 +253,7 @@ export default function SOSScreen({ navigation, route }: any) {
     const sensitivity = user?.safety_preferences?.shake_sensitivity || 2.8;
 
     Accelerometer.setUpdateInterval(100);
-    Accelerometer.addListener(({ x, y, z }) => {
+    accelSubRef.current = Accelerometer.addListener(({ x, y, z }) => {
       const magnitude = Math.sqrt(x * x + y * y + z * z);
       const now = Date.now();
 
@@ -262,7 +273,8 @@ export default function SOSScreen({ navigation, route }: any) {
           }
         }
 
-        setTimeout(() => {
+        if (shakeResetTimerRef.current) clearTimeout(shakeResetTimerRef.current);
+        shakeResetTimerRef.current = setTimeout(() => {
           if (Date.now() - lastShake > 1500) {
             localCount = 0;
             setShakeCount(0);
@@ -506,7 +518,7 @@ export default function SOSScreen({ navigation, route }: any) {
         try {
           const perm = await requestCameraPermission();
           hasCam = perm?.granted;
-        } catch (_) {}
+        } catch (_) { }
       }
 
       if (hasCam) {
@@ -710,7 +722,7 @@ export default function SOSScreen({ navigation, route }: any) {
             try {
               const active = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
               if (active) await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
-            } catch (_) {}
+            } catch (_) { }
 
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           },
@@ -732,7 +744,7 @@ export default function SOSScreen({ navigation, route }: any) {
 
   return (
     <View style={s.container}>
-      <StatusBar barStyle="light-content" backgroundColor="#0f172a" />
+      <StatusBar barStyle="light-content" />
 
       {/* Covert Evidence Camera (Full sensor area behind UI for optimal auto-exposure) */}
       {cameraPermission?.granted && (
@@ -873,7 +885,7 @@ export default function SOSScreen({ navigation, route }: any) {
 
             {/* Secret Gestures / Action Controls */}
             <View style={s.stealthActionRow}>
-              <TouchableOpacity 
+              <TouchableOpacity
                 style={[s.stealthRevealBtn, { borderColor: '#38BDF870', backgroundColor: '#0284C725' }]}
                 onPress={() => {
                   setIsHiddenMode(false);
@@ -887,7 +899,7 @@ export default function SOSScreen({ navigation, route }: any) {
               </TouchableOpacity>
 
               {phase === 'active' && (
-                <TouchableOpacity 
+                <TouchableOpacity
                   style={s.stealthResolveBtn}
                   onPress={handleResolveSOS}
                 >
@@ -938,488 +950,491 @@ export default function SOSScreen({ navigation, route }: any) {
               </View>
             )}
 
-        {/* ━━ PRE-ACTIVATION / IDLE / COUNTDOWN SCREEN ━━━━ */}
-        {phase !== 'active' && (
-          <>
-            {/* 1. AI RISK LEVEL CARD */}
-            <View style={[s.card, { borderColor: threatColor + '40' }]}>
-              <View style={s.cardHeader}>
-                <View style={s.cardHeaderLeft}>
-                  <Ionicons name="shield-checkmark" size={20} color={threatColor} />
-                  <Text style={s.cardTitle}>AI Safety Guardian Assessment</Text>
-                </View>
-                <View style={[s.threatBadge, { backgroundColor: threatColor + '20' }]}>
-                  <Text style={[s.threatBadgeText, { color: threatColor }]}>
-                    {aiGuardianRisk.threat_level.toUpperCase()}
+            {/* ━━ PRE-ACTIVATION / IDLE / COUNTDOWN SCREEN ━━━━ */}
+            {phase !== 'active' && (
+              <>
+                {/* 1. AI RISK LEVEL CARD */}
+                <View style={[s.card, { borderColor: threatColor + '40' }]}>
+                  <View style={s.cardHeader}>
+                    <View style={s.cardHeaderLeft}>
+                      <Ionicons name="shield-checkmark" size={20} color={threatColor} />
+                      <Text style={s.cardTitle}>AI Safety Guardian Assessment</Text>
+                    </View>
+                    <View style={[s.threatBadge, { backgroundColor: threatColor + '20' }]}>
+                      <Text style={[s.threatBadgeText, { color: threatColor }]}>
+                        {aiGuardianRisk.threat_level.toUpperCase()}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <Text style={s.riskScoreText}>
+                    Threat Index: <Text style={{ color: threatColor, fontWeight: '900' }}>{aiGuardianRisk.risk_score}%</Text>
                   </Text>
+                  <Text style={s.recommendationText}>{aiGuardianRisk.recommendation}</Text>
+
+                  <View style={s.locationRow}>
+                    <Ionicons name="navigate-circle" size={16} color={Colors.primaryLight} />
+                    <Text style={s.locationAddressText} numberOfLines={1}>
+                      {locationAddress}
+                    </Text>
+                  </View>
                 </View>
-              </View>
 
-              <Text style={s.riskScoreText}>
-                Threat Index: <Text style={{ color: threatColor, fontWeight: '900' }}>{aiGuardianRisk.risk_score}%</Text>
-              </Text>
-              <Text style={s.recommendationText}>{aiGuardianRisk.recommendation}</Text>
-
-              <View style={s.locationRow}>
-                <Ionicons name="navigate-circle" size={16} color={Colors.primaryLight} />
-                <Text style={s.locationAddressText} numberOfLines={1}>
-                  {locationAddress}
-                </Text>
-              </View>
-            </View>
-
-            {/* 2. LARGE HOLD-TO-SOS BUTTON & COUNTDOWN */}
-            <View style={s.sosCenter}>
-              {phase === 'idle' && (
-                <View style={s.sosButtonWrapper}>
-                  {/* Progress Ring Overlay when Holding */}
-                  {isHoldingSOS && (
-                    <Animated.View
-                      style={[
-                        s.progressRing,
-                        {
-                          transform: [
+                {/* 2. LARGE HOLD-TO-SOS BUTTON & COUNTDOWN */}
+                <View style={s.sosCenter}>
+                  {phase === 'idle' && (
+                    <View style={s.sosButtonWrapper}>
+                      {/* Progress Ring Overlay when Holding */}
+                      {isHoldingSOS && (
+                        <Animated.View
+                          style={[
+                            s.progressRing,
                             {
-                              scale: holdAnim.interpolate({
+                              transform: [
+                                {
+                                  scale: holdAnim.interpolate({
+                                    inputRange: [0, 1],
+                                    outputRange: [1, 1.25],
+                                  }),
+                                },
+                              ],
+                              opacity: holdAnim.interpolate({
                                 inputRange: [0, 1],
-                                outputRange: [1, 1.25],
+                                outputRange: [0.4, 0.9],
                               }),
                             },
-                          ],
-                          opacity: holdAnim.interpolate({
-                            inputRange: [0, 1],
-                            outputRange: [0.4, 0.9],
-                          }),
-                        },
-                      ]}
-                    />
+                          ]}
+                        />
+                      )}
+
+                      <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
+                        <Pressable
+                          style={[
+                            s.sosMainBtn,
+                            isHoldingSOS && { backgroundColor: '#B91C1C', transform: [{ scale: 0.96 }] },
+                          ]}
+                          onPressIn={handlePressInSOS}
+                          onPressOut={handlePressOutSOS}
+                          onPress={() => triggerSOS('button')}
+                        >
+                          <LottieView
+                            source={{ uri: 'https://lottie.host/808b3e83-366b-4e00-84c4-77e82f8a846c/2jZ5J8Yf9O.json' }}
+                            autoPlay
+                            loop
+                            style={s.sosLottie}
+                          />
+                          <View style={s.sosInnerContent}>
+                            <Ionicons name="alert-circle" size={42} color="#fff" />
+                            <Text style={s.sosMainText}>SOS</Text>
+                            <Text style={s.sosHoldSubtext}>
+                              {isHoldingSOS ? 'HOLDING FOR EMERGENCY...' : 'HOLD 2S OR TAP'}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      </Animated.View>
+                    </View>
                   )}
 
-                  <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
-                    <Pressable
-                      style={[
-                        s.sosMainBtn,
-                        isHoldingSOS && { backgroundColor: '#B91C1C', transform: [{ scale: 0.96 }] },
-                      ]}
-                      onPressIn={handlePressInSOS}
-                      onPressOut={handlePressOutSOS}
-                      onPress={() => triggerSOS('button')}
-                    >
+                  {phase === 'countdown' && (
+                    <View style={s.countdownBox}>
+                      <Text style={s.countdownNum}>{countdown}</Text>
+                      <Text style={s.countdownLabel}>BROADCASTING EMERGENCY ALERT</Text>
+                      <TouchableOpacity style={s.cancelBtn} onPress={cancelCountdown}>
+                        <Ionicons name="close-circle" size={20} color="#fff" />
+                        <Text style={s.cancelText}>CANCEL SOS</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+
+                  {phase === 'sending' && (
+                    <View style={s.sendingBox}>
                       <LottieView
                         source={{ uri: 'https://lottie.host/808b3e83-366b-4e00-84c4-77e82f8a846c/2jZ5J8Yf9O.json' }}
                         autoPlay
                         loop
-                        style={s.sosLottie}
+                        style={{ width: 140, height: 140 }}
                       />
-                      <View style={s.sosInnerContent}>
-                        <Ionicons name="alert-circle" size={42} color="#fff" />
-                        <Text style={s.sosMainText}>SOS</Text>
-                        <Text style={s.sosHoldSubtext}>
-                          {isHoldingSOS ? 'HOLDING FOR EMERGENCY...' : 'HOLD 2S OR TAP'}
-                        </Text>
-                      </View>
-                    </Pressable>
-                  </Animated.View>
+                      <Text style={s.sendingText}>DISPATCHING TWILIO CALLS & SMS...</Text>
+                    </View>
+                  )}
                 </View>
-              )}
 
-              {phase === 'countdown' && (
-                <View style={s.countdownBox}>
-                  <Text style={s.countdownNum}>{countdown}</Text>
-                  <Text style={s.countdownLabel}>BROADCASTING EMERGENCY ALERT</Text>
-                  <TouchableOpacity style={s.cancelBtn} onPress={cancelCountdown}>
-                    <Ionicons name="close-circle" size={20} color="#fff" />
-                    <Text style={s.cancelText}>CANCEL SOS</Text>
+                {/* 3. VOICE SOS & QUICK ACTIONS */}
+                <View style={s.quickActionsRow}>
+                  <TouchableOpacity
+                    style={[s.actionCard, (isRecording || isVoiceListening) && s.actionCardActive]}
+                    onPress={handleVoiceSOS}
+                  >
+                    <View style={[s.actionIconBox, (isRecording || isVoiceListening) && { backgroundColor: Colors.danger }]}>
+                      <Ionicons name={(isRecording || isVoiceListening) ? 'stop-circle' : 'mic'} size={24} color="#fff" />
+                    </View>
+                    <View style={s.actionTextGroup}>
+                      <Text style={[s.actionTitle, (isRecording || isVoiceListening) && { color: Colors.danger }]}>
+                        {isVoiceListening ? `Listening (${voiceCountdown}s)` : isRecording ? 'Analyzing...' : 'Voice SOS'}
+                      </Text>
+                      <Text style={s.actionSub}>
+                        {isVoiceListening ? 'Tap to send now' : 'Hands-free AI voice'}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={s.actionCard}
+                    onPress={triggerStealthSOS}
+                  >
+                    <View style={[s.actionIconBox, { backgroundColor: '#475569' }]}>
+                      <Ionicons name="eye-off" size={24} color="#fff" />
+                    </View>
+                    <View style={s.actionTextGroup}>
+                      <Text style={s.actionTitle}>Stealth SOS</Text>
+                      <Text style={s.actionSub}>Silent disguise mode</Text>
+                    </View>
                   </TouchableOpacity>
                 </View>
-              )}
 
-              {phase === 'sending' && (
-                <View style={s.sendingBox}>
-                  <LottieView
-                    source={{ uri: 'https://lottie.host/808b3e83-366b-4e00-84c4-77e82f8a846c/2jZ5J8Yf9O.json' }}
-                    autoPlay
-                    loop
-                    style={{ width: 140, height: 140 }}
-                  />
-                  <Text style={s.sendingText}>DISPATCHING TWILIO CALLS & SMS...</Text>
-                </View>
-              )}
-            </View>
-
-            {/* 3. VOICE SOS & QUICK ACTIONS */}
-            <View style={s.quickActionsRow}>
-              <TouchableOpacity
-                style={[s.actionCard, (isRecording || isVoiceListening) && s.actionCardActive]}
-                onPress={handleVoiceSOS}
-              >
-                <View style={[s.actionIconBox, (isRecording || isVoiceListening) && { backgroundColor: Colors.danger }]}>
-                  <Ionicons name={(isRecording || isVoiceListening) ? 'stop-circle' : 'mic'} size={24} color="#fff" />
-                </View>
-                <View style={s.actionTextGroup}>
-                  <Text style={[s.actionTitle, (isRecording || isVoiceListening) && { color: Colors.danger }]}>
-                    {isVoiceListening ? `Listening (${voiceCountdown}s)` : isRecording ? 'Analyzing...' : 'Voice SOS'}
-                  </Text>
-                  <Text style={s.actionSub}>
-                    {isVoiceListening ? 'Tap to send now' : 'Hands-free AI voice'}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={s.actionCard}
-                onPress={triggerStealthSOS}
-              >
-                <View style={[s.actionIconBox, { backgroundColor: '#475569' }]}>
-                  <Ionicons name="eye-off" size={24} color="#fff" />
-                </View>
-                <View style={s.actionTextGroup}>
-                  <Text style={s.actionTitle}>Stealth SOS</Text>
-                  <Text style={s.actionSub}>Silent disguise mode</Text>
-                </View>
-              </TouchableOpacity>
-            </View>
-
-            <TouchableOpacity
-              style={[s.actionCard, { marginBottom: Spacing.md }]}
-              onPress={() => Linking.openURL('tel:112')}
-            >
-              <View style={[s.actionIconBox, { backgroundColor: '#2563EB' }]}>
-                <Ionicons name="call" size={24} color="#fff" />
-              </View>
-              <View style={s.actionTextGroup}>
-                <Text style={s.actionTitle}>Call 112 / Police Emergency</Text>
-                <Text style={s.actionSub}>Direct National Police Dispatch Helpline</Text>
-              </View>
-            </TouchableOpacity>
-
-            {/* Optional Distress Message */}
-            <View style={s.messageCard}>
-              <TextInput
-                style={s.messageInput}
-                placeholder="Optional emergency notes / situation details..."
-                placeholderTextColor="#64748B"
-                value={message}
-                onChangeText={setMessage}
-                multiline
-              />
-            </View>
-
-            {/* 4. EMERGENCY CONTACTS LIST */}
-            {contacts.length > 0 && (
-              <View style={s.section}>
-                <View style={s.sectionHeader}>
-                  <Ionicons name="people" size={18} color={Colors.primaryLight} />
-                  <Text style={s.sectionTitle}>Emergency Contacts ({contacts.length})</Text>
-                </View>
-
-                {contacts.slice(0, 3).map((item, idx) => (
-                  <View key={item.id || idx.toString()} style={s.contactRow}>
-                    <View style={s.contactAvatar}>
-                      <Text style={s.contactAvatarText}>{item.name?.[0]?.toUpperCase() || 'C'}</Text>
-                    </View>
-                    <View style={s.contactInfo}>
-                      <View style={s.contactNameRow}>
-                        <Text style={s.contactName}>{item.name}</Text>
-                        {item.is_primary && (
-                          <View style={s.primaryBadge}>
-                            <Text style={s.primaryBadgeText}>PRIMARY</Text>
-                          </View>
-                        )}
-                      </View>
-                      <Text style={s.contactPhone}>{item.phone}</Text>
-                    </View>
-                    <TouchableOpacity
-                      style={s.contactCallBtn}
-                      onPress={() => Linking.openURL(`tel:${item.phone}`)}
-                    >
-                      <Ionicons name="call" size={18} color="#10B981" />
-                    </TouchableOpacity>
+                <TouchableOpacity
+                  style={[s.actionCard, { marginBottom: Spacing.md }]}
+                  onPress={() => Linking.openURL('tel:112')}
+                >
+                  <View style={[s.actionIconBox, { backgroundColor: '#2563EB' }]}>
+                    <Ionicons name="call" size={24} color="#fff" />
                   </View>
-                ))}
-              </View>
-            )}
+                  <View style={s.actionTextGroup}>
+                    <Text style={s.actionTitle}>Call 112 / Police Emergency</Text>
+                    <Text style={s.actionSub}>Direct National Police Dispatch Helpline</Text>
+                  </View>
+                </TouchableOpacity>
 
-            {/* 5. NEAREST EMERGENCY SERVICES */}
-            {nearbyServices.length > 0 && (
-              <View style={s.section}>
-                <View style={s.sectionHeader}>
-                  <Ionicons name="business" size={18} color="#8B5CF6" />
-                  <Text style={s.sectionTitle}>Nearest Safe Havens & Services</Text>
+                {/* Optional Distress Message */}
+                <View style={s.messageCard}>
+                  <TextInput
+                    style={s.messageInput}
+                    placeholder="Optional emergency notes / situation details..."
+                    placeholderTextColor="#64748B"
+                    value={message}
+                    onChangeText={setMessage}
+                    multiline
+                  />
                 </View>
 
-                {nearbyServices.map((serv, idx) => (
-                  <View key={idx.toString()} style={s.serviceCard}>
-                    <View style={s.serviceLeft}>
-                      <View
-                        style={[
-                          s.serviceIcon,
-                          {
-                            backgroundColor:
-                              serv.type === 'police' ? '#1E3A8A' : serv.type === 'hospital' ? '#991B1B' : '#374151',
-                          },
-                        ]}
-                      >
-                        <Ionicons
-                          name={serv.type === 'police' ? 'shield-sharp' : 'medical'}
-                          size={18}
-                          color="#fff"
-                        />
-                      </View>
-                      <View style={s.serviceTextGroup}>
-                        <Text style={s.serviceName} numberOfLines={1}>
-                          {serv.name}
-                        </Text>
-                        <Text style={s.serviceAddress} numberOfLines={1}>
-                          {serv.address || serv.type?.toUpperCase()}
-                        </Text>
-                      </View>
+                {/* 4. EMERGENCY CONTACTS LIST */}
+                {contacts.length > 0 && (
+                  <View style={s.section}>
+                    <View style={s.sectionHeader}>
+                      <Ionicons name="people" size={18} color={Colors.primaryLight} />
+                      <Text style={s.sectionTitle}>Emergency Contacts ({contacts.length})</Text>
                     </View>
-                    <View style={s.serviceRight}>
-                      <Text style={s.serviceDist}>{serv.distance ? `${serv.distance} km` : 'Nearby'}</Text>
-                      {serv.phone && (
-                        <TouchableOpacity
-                          style={s.serviceCallIcon}
-                          onPress={() => Linking.openURL(`tel:${serv.phone}`)}
-                        >
-                          <Ionicons name="call" size={16} color="#10B981" />
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                  </View>
-                ))}
-              </View>
-            )}
-          </>
-        )}
 
-        {/* ━━ AFTER ACTIVATION: SOS ACTIVE VIEW ━━━━ */}
-        {phase === 'active' && (
-          <>
-            {/* ACTIVE BANNER */}
-            <View style={s.activeBanner}>
-              <Animated.View style={[s.activeBannerPulse, { opacity: pulseAnim.interpolate({ inputRange: [1, 1.08], outputRange: [0.7, 1] }) }]} />
-              <Ionicons name="warning" size={28} color="#fff" />
-              <View>
-                <Text style={s.activeBannerTitle}>🚨 SOS ALERT ACTIVE</Text>
-                <Text style={s.activeBannerSub}>Live GPS tracking & emergency dispatch active</Text>
-              </View>
-            </View>
-
-            {/* LIVE MINI MAP */}
-            {location && (
-              <View style={s.mapContainer}>
-                {Platform.OS === 'web' ? (
-                  <SafeHerWebMap
-                    style={s.miniMap}
-                    initialRegion={{
-                      latitude: location.latitude,
-                      longitude: location.longitude,
-                      latitudeDelta: 0.012,
-                      longitudeDelta: 0.012,
-                    }}
-                    location={location}
-                    sosTriggered={true}
-                    emergencyServices={nearbyServices.map((serv, idx) => ({
-                      id: `sos-serv-${idx}`,
-                      name: serv.name,
-                      type: (serv.type as any) || 'police',
-                      latitude: serv.latitude || location.latitude + 0.002 * (idx + 1),
-                      longitude: serv.longitude || location.longitude + 0.002 * (idx + 1),
-                    }))}
-                    mapStyle="safeher"
-                  />
-                ) : (
-                  <MapView
-                    style={s.miniMap}
-                    initialRegion={{
-                      latitude: location.latitude,
-                      longitude: location.longitude,
-                      latitudeDelta: 0.012,
-                      longitudeDelta: 0.012,
-                    }}
-                    customMapStyle={SAFEHER_MAP_STYLE}
-                    showsUserLocation={false}
-                    showsCompass={false}
-                    toolbarEnabled={false}
-                  >
-                    <Marker
-                      coordinate={{ latitude: location.latitude, longitude: location.longitude }}
-                      anchor={{ x: 0.5, y: 0.5 }}
-                    >
-                      <View style={s.userMarkerOuter}>
-                        <View style={s.userMarkerInner} />
-                      </View>
-                    </Marker>
-                    <Circle
-                      center={{ latitude: location.latitude, longitude: location.longitude }}
-                      radius={300}
-                      fillColor="rgba(239, 68, 68, 0.22)"
-                      strokeColor="#ef4444"
-                      strokeWidth={1.5}
-                    />
-                    {nearbyServices.map((serv, idx) => (
-                      <Marker
-                        key={`sos-serv-${idx}`}
-                        coordinate={{
-                          latitude: serv.latitude || location.latitude + 0.002 * (idx + 1),
-                          longitude: serv.longitude || location.longitude + 0.002 * (idx + 1),
-                        }}
-                        anchor={{ x: 0.5, y: 0.5 }}
-                      >
-                        <View
-                          style={[
-                            s.havenMarker,
-                            {
-                              backgroundColor:
-                                serv.type === 'police' ? '#1E3A8A' : serv.type === 'hospital' ? '#991B1B' : '#6B21A8',
-                              borderColor: '#fff',
-                            },
-                          ]}
-                        >
-                          <Ionicons
-                            name={serv.type === 'police' ? 'shield' : serv.type === 'hospital' ? 'medical' : 'heart'}
-                            size={12}
-                            color="#fff"
-                          />
+                    {contacts.slice(0, 3).map((item, idx) => (
+                      <View key={item.id || idx.toString()} style={s.contactRow}>
+                        <View style={s.contactAvatar}>
+                          <Text style={s.contactAvatarText}>{item.name?.[0]?.toUpperCase() || 'C'}</Text>
                         </View>
-                      </Marker>
+                        <View style={s.contactInfo}>
+                          <View style={s.contactNameRow}>
+                            <Text style={s.contactName}>{item.name}</Text>
+                            {item.is_primary && (
+                              <View style={s.primaryBadge}>
+                                <Text style={s.primaryBadgeText}>PRIMARY</Text>
+                              </View>
+                            )}
+                          </View>
+                          <Text style={s.contactPhone}>{item.phone}</Text>
+                        </View>
+                        <TouchableOpacity
+                          style={s.contactCallBtn}
+                          onPress={() => Linking.openURL(`tel:${item.phone}`)}
+                        >
+                          <Ionicons name="call" size={18} color="#10B981" />
+                        </TouchableOpacity>
+                      </View>
                     ))}
-                  </MapView>
+                  </View>
                 )}
 
-                <View style={s.mapOverlayBadge}>
-                  <Ionicons name="location" size={14} color="#10B981" />
-                  <Text style={s.mapOverlayText} numberOfLines={1}>
-                    {locationAddress}
-                  </Text>
-                </View>
-              </View>
+                {/* 5. NEAREST EMERGENCY SERVICES */}
+                {nearbyServices.length > 0 && (
+                  <View style={s.section}>
+                    <View style={s.sectionHeader}>
+                      <Ionicons name="business" size={18} color="#8B5CF6" />
+                      <Text style={s.sectionTitle}>Nearest Safe Havens & Services</Text>
+                    </View>
+
+                    {nearbyServices.map((serv, idx) => (
+                      <View key={idx.toString()} style={s.serviceCard}>
+                        <View style={s.serviceLeft}>
+                          <View
+                            style={[
+                              s.serviceIcon,
+                              {
+                                backgroundColor:
+                                  serv.type === 'police' ? '#1E3A8A' : serv.type === 'hospital' ? '#991B1B' : '#374151',
+                              },
+                            ]}
+                          >
+                            <Ionicons
+                              name={serv.type === 'police' ? 'shield-sharp' : 'medical'}
+                              size={18}
+                              color="#fff"
+                            />
+                          </View>
+                          <View style={s.serviceTextGroup}>
+                            <Text style={s.serviceName} numberOfLines={1}>
+                              {serv.name}
+                            </Text>
+                            <Text style={s.serviceAddress} numberOfLines={1}>
+                              {serv.address || serv.type?.toUpperCase()}
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={s.serviceRight}>
+                          <Text style={s.serviceDist}>{serv.distance ? `${serv.distance} km` : 'Nearby'}</Text>
+                          {serv.phone && (
+                            <TouchableOpacity
+                              style={s.serviceCallIcon}
+                              onPress={() => Linking.openURL(`tel:${serv.phone}`)}
+                            >
+                              <Ionicons name="call" size={16} color="#10B981" />
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </>
             )}
 
-            {/* AI EMERGENCY INTELLIGENCE CARD */}
-            <View style={s.intelCard}>
-              <View style={s.intelCardHeader}>
-                <Ionicons name="sparkles" size={20} color={Colors.primaryLight} />
-                <Text style={s.intelCardTitle}>AI Emergency Intelligence</Text>
-              </View>
-
-              <View style={s.intelRow}>
-                <Text style={s.intelLabel}>THREAT LEVEL</Text>
-                <View style={[s.intelBadge, { backgroundColor: threatColor + '20' }]}>
-                  <Text style={[s.intelBadgeText, { color: threatColor }]}>
-                    {(aiIntelResult?.danger_level || aiGuardianRisk.threat_level || 'CRITICAL').toUpperCase()}
-                  </Text>
+            {/* ━━ AFTER ACTIVATION: SOS ACTIVE VIEW ━━━━ */}
+            {phase === 'active' && (
+              <>
+                {/* ACTIVE BANNER */}
+                <View style={s.activeBanner}>
+                  <Animated.View style={[s.activeBannerPulse, { opacity: pulseAnim.interpolate({ inputRange: [1, 1.08], outputRange: [0.7, 1] }) }]} />
+                  <Ionicons name="warning" size={28} color="#fff" />
+                  <View>
+                    <Text style={s.activeBannerTitle}>🚨 SOS ALERT ACTIVE</Text>
+                    <Text style={s.activeBannerSub}>Live GPS tracking & emergency dispatch active</Text>
+                  </View>
                 </View>
-              </View>
 
-              <View style={s.intelRow}>
-                <Text style={s.intelLabel}>SOS TRIGGER</Text>
-                <Text style={s.intelVal}>{(route?.params?.triggerType || 'Hold-to-SOS').toUpperCase()}</Text>
-              </View>
+                {/* LIVE MINI MAP (uses SafeHerWebMap on Web or Android without Google Maps API key to prevent blank maps) */}
+                {location && (
+                  <View style={s.mapContainer}>
+                    {Platform.OS === 'web' ||
+                    (Platform.OS === 'android' &&
+                      !Constants.expoConfig?.android?.config?.googleMaps?.apiKey &&
+                      !process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY) ? (
+                      <SafeHerWebMap
+                        style={s.miniMap}
+                        initialRegion={{
+                          latitude: location.latitude,
+                          longitude: location.longitude,
+                          latitudeDelta: 0.012,
+                          longitudeDelta: 0.012,
+                        }}
+                        location={location}
+                        sosTriggered={true}
+                        emergencyServices={nearbyServices.map((serv, idx) => ({
+                          id: `sos-serv-${idx}`,
+                          name: serv.name,
+                          type: (serv.type as any) || 'police',
+                          latitude: serv.latitude || location.latitude + 0.002 * (idx + 1),
+                          longitude: serv.longitude || location.longitude + 0.002 * (idx + 1),
+                        }))}
+                        mapStyle="safeher"
+                      />
+                    ) : (
+                      <MapView
+                        style={s.miniMap}
+                        initialRegion={{
+                          latitude: location.latitude,
+                          longitude: location.longitude,
+                          latitudeDelta: 0.012,
+                          longitudeDelta: 0.012,
+                        }}
+                        customMapStyle={SAFEHER_MAP_STYLE}
+                        showsUserLocation={false}
+                        showsCompass={false}
+                        toolbarEnabled={false}
+                      >
+                        <Marker
+                          coordinate={{ latitude: location.latitude, longitude: location.longitude }}
+                          anchor={{ x: 0.5, y: 0.5 }}
+                        >
+                          <View style={s.userMarkerOuter}>
+                            <View style={s.userMarkerInner} />
+                          </View>
+                        </Marker>
+                        <Circle
+                          center={{ latitude: location.latitude, longitude: location.longitude }}
+                          radius={300}
+                          fillColor="rgba(239, 68, 68, 0.22)"
+                          strokeColor="#ef4444"
+                          strokeWidth={1.5}
+                        />
+                        {nearbyServices.map((serv, idx) => (
+                          <Marker
+                            key={`sos-serv-${idx}`}
+                            coordinate={{
+                              latitude: serv.latitude || location.latitude + 0.002 * (idx + 1),
+                              longitude: serv.longitude || location.longitude + 0.002 * (idx + 1),
+                            }}
+                            anchor={{ x: 0.5, y: 0.5 }}
+                          >
+                            <View
+                              style={[
+                                s.havenMarker,
+                                {
+                                  backgroundColor:
+                                    serv.type === 'police' ? '#1E3A8A' : serv.type === 'hospital' ? '#991B1B' : '#6B21A8',
+                                  borderColor: '#fff',
+                                },
+                              ]}
+                            >
+                              <Ionicons
+                                name={serv.type === 'police' ? 'shield' : serv.type === 'hospital' ? 'medical' : 'heart'}
+                                size={12}
+                                color="#fff"
+                              />
+                            </View>
+                          </Marker>
+                        ))}
+                      </MapView>
+                    )}
 
-              {aiIntelResult && (
-                <View style={s.intelRow}>
-                  <Text style={s.intelLabel}>VOICE / STRESS ANALYSIS</Text>
-                  <Text style={s.intelVal}>
-                    {aiIntelResult.stress_level
-                      ? `${(aiIntelResult.stress_level * 100).toFixed(0)}% Stress Level`
-                      : aiIntelResult.emotion || 'Distress signal confirmed'}
-                  </Text>
+                    <View style={s.mapOverlayBadge}>
+                      <Ionicons name="location" size={14} color="#10B981" />
+                      <Text style={s.mapOverlayText} numberOfLines={1}>
+                        {locationAddress}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+
+                {/* AI EMERGENCY INTELLIGENCE CARD */}
+                <View style={s.intelCard}>
+                  <View style={s.intelCardHeader}>
+                    <Ionicons name="sparkles" size={20} color={Colors.primaryLight} />
+                    <Text style={s.intelCardTitle}>AI Emergency Intelligence</Text>
+                  </View>
+
+                  <View style={s.intelRow}>
+                    <Text style={s.intelLabel}>THREAT LEVEL</Text>
+                    <View style={[s.intelBadge, { backgroundColor: threatColor + '20' }]}>
+                      <Text style={[s.intelBadgeText, { color: threatColor }]}>
+                        {(aiIntelResult?.danger_level || aiGuardianRisk.threat_level || 'CRITICAL').toUpperCase()}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={s.intelRow}>
+                    <Text style={s.intelLabel}>SOS TRIGGER</Text>
+                    <Text style={s.intelVal}>{(route?.params?.triggerType || 'Hold-to-SOS').toUpperCase()}</Text>
+                  </View>
+
+                  {aiIntelResult && (
+                    <View style={s.intelRow}>
+                      <Text style={s.intelLabel}>VOICE / STRESS ANALYSIS</Text>
+                      <Text style={s.intelVal}>
+                        {aiIntelResult.stress_level
+                          ? `${(aiIntelResult.stress_level * 100).toFixed(0)}% Stress Level`
+                          : aiIntelResult.emotion || 'Distress signal confirmed'}
+                      </Text>
+                    </View>
+                  )}
+
+                  <View style={s.intelAdviceBox}>
+                    <Ionicons name="bulb" size={16} color={Colors.primaryLight} />
+                    <Text style={s.intelAdviceText}>
+                      {aiIntelResult?.summary ||
+                        aiGuardianRisk.recommendation ||
+                        'Keep phone accessible. Move toward well-lit public area or police station immediately.'}
+                    </Text>
+                  </View>
                 </View>
-              )}
 
-              <View style={s.intelAdviceBox}>
-                <Ionicons name="bulb" size={16} color={Colors.primaryLight} />
-                <Text style={s.intelAdviceText}>
-                  {aiIntelResult?.summary ||
-                    aiGuardianRisk.recommendation ||
-                    'Keep phone accessible. Move toward well-lit public area or police station immediately.'}
-                </Text>
-              </View>
-            </View>
+                {/* EVIDENCE STATUS CARD */}
+                <View style={s.evidenceCard}>
+                  <Text style={s.evidenceTitle}>Real-Time Evidence & Dispatch Status</Text>
 
-            {/* EVIDENCE STATUS CARD */}
-            <View style={s.evidenceCard}>
-              <Text style={s.evidenceTitle}>Real-Time Evidence & Dispatch Status</Text>
+                  <View style={s.evidenceRow}>
+                    <Ionicons name="mic" size={18} color={isRecording ? Colors.danger : '#10B981'} />
+                    <Text style={s.evidenceText}>
+                      {isRecording ? 'Emergency Audio Stream Active...' : 'Audio Evidence Uploaded to Cloud'}
+                    </Text>
+                  </View>
 
-              <View style={s.evidenceRow}>
-                <Ionicons name="mic" size={18} color={isRecording ? Colors.danger : '#10B981'} />
-                <Text style={s.evidenceText}>
-                  {isRecording ? 'Emergency Audio Stream Active...' : 'Audio Evidence Uploaded to Cloud'}
-                </Text>
-              </View>
+                  {/* Interactive Stored Audio Evidence Player */}
+                  {(capturedAudioUri || activeAlertId) && (
+                    <AudioEvidencePlayer
+                      audioUri={capturedAudioUri || (activeAlertId ? `/api/sos/audio/${activeAlertId}` : null)}
+                      title="Live Incident Audio Evidence"
+                      transcript={aiIntelResult?.transcript}
+                      stressScore={aiIntelResult?.stress_score}
+                      threatLevel={aiIntelResult?.threat_level || aiIntelResult?.danger_level || aiGuardianRisk.threat_level || 'CRITICAL'}
+                    />
+                  )}
 
-              {/* Interactive Stored Audio Evidence Player */}
-              {(capturedAudioUri || activeAlertId) && (
-                <AudioEvidencePlayer
-                  audioUri={capturedAudioUri || (activeAlertId ? `/api/sos/audio/${activeAlertId}` : null)}
-                  title="Live Incident Audio Evidence"
-                  transcript={aiIntelResult?.transcript}
-                  stressScore={aiIntelResult?.stress_score}
-                  threatLevel={aiIntelResult?.threat_level || aiIntelResult?.danger_level || aiGuardianRisk.threat_level || 'CRITICAL'}
-                />
-              )}
+                  {/* Record Additional Audio Clip Button */}
+                  <TouchableOpacity
+                    style={s.recordMoreAudioBtn}
+                    onPress={isRecording ? stopAndUploadRecording : startRecording}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name={isRecording ? "stop-circle" : "mic-circle"} size={18} color={isRecording ? "#ef4444" : "#10b981"} />
+                    <Text style={s.recordMoreAudioBtnText}>
+                      {isRecording ? "Stop & Save Audio Evidence" : "🎙️ Record Extra Audio Evidence"}
+                    </Text>
+                  </TouchableOpacity>
 
-              {/* Record Additional Audio Clip Button */}
-              <TouchableOpacity
-                style={s.recordMoreAudioBtn}
-                onPress={isRecording ? stopAndUploadRecording : startRecording}
-                activeOpacity={0.8}
-              >
-                <Ionicons name={isRecording ? "stop-circle" : "mic-circle"} size={18} color={isRecording ? "#ef4444" : "#10b981"} />
-                <Text style={s.recordMoreAudioBtnText}>
-                  {isRecording ? "Stop & Save Audio Evidence" : "🎙️ Record Extra Audio Evidence"}
-                </Text>
-              </TouchableOpacity>
+                  <View style={s.evidenceRow}>
+                    <Ionicons name="camera" size={18} color="#8B5CF6" />
+                    <Text style={s.evidenceText}>
+                      Silent Camera Evidence Snapshots: <Text style={{ fontWeight: '900', color: '#fff' }}>{capturedPhotosCount} Captured</Text>
+                    </Text>
+                  </View>
 
-              <View style={s.evidenceRow}>
-                <Ionicons name="camera" size={18} color="#8B5CF6" />
-                <Text style={s.evidenceText}>
-                  Silent Camera Evidence Snapshots: <Text style={{ fontWeight: '900', color: '#fff' }}>{capturedPhotosCount} Captured</Text>
-                </Text>
-              </View>
-
-              <View style={s.evidenceRow}>
-                <Ionicons name="radio" size={18} color="#10B981" />
-                <Text style={s.evidenceText}>Socket.IO Admin Dashboard Dispatch Active</Text>
-              </View>
-            </View>
-
-            {/* SOS STATUS TIMELINE */}
-            <View style={s.section}>
-              <Text style={s.sectionTitle}>SOS Response Timeline</Text>
-              <View style={s.timeline}>
-                <View style={s.timelineStep}>
-                  <Ionicons name="checkmark-circle" size={20} color="#10B981" />
-                  <Text style={s.timelineText}>1. GPS High-Accuracy Location Acquired</Text>
+                  <View style={s.evidenceRow}>
+                    <Ionicons name="radio" size={18} color="#10B981" />
+                    <Text style={s.evidenceText}>Socket.IO Admin Dashboard Dispatch Active</Text>
+                  </View>
                 </View>
-                <View style={s.timelineStep}>
-                  <Ionicons name="checkmark-circle" size={20} color="#10B981" />
-                  <Text style={s.timelineText}>2. AI Predictive Threat Assessed</Text>
-                </View>
-                <View style={s.timelineStep}>
-                  <Ionicons name="checkmark-circle" size={20} color="#10B981" />
-                  <Text style={s.timelineText}>3. Twilio SMS & Calls Broadcasted</Text>
-                </View>
-                <View style={s.timelineStep}>
-                  <Ionicons name="checkmark-circle" size={20} color="#10B981" />
-                  <Text style={s.timelineText}>4. Background Live Tracking Active</Text>
-                </View>
-                <View style={s.timelineStep}>
-                  <Ionicons name="sync-circle" size={20} color={Colors.primaryLight} />
-                  <Text style={s.timelineText}>5. Continuous Audio & Photo Evidence Collection</Text>
-                </View>
-              </View>
-            </View>
 
-            {/* PROMINENT RESOLVE / I'M SAFE BUTTON */}
-            <TouchableOpacity style={s.resolveBtn} onPress={handleResolveSOS}>
-              <Ionicons name="shield-checkmark" size={24} color="#fff" />
-              <Text style={s.resolveBtnText}>I'M SAFE / RESOLVE SOS</Text>
-            </TouchableOpacity>
-          </>
-        )}
+                {/* SOS STATUS TIMELINE */}
+                <View style={s.section}>
+                  <Text style={s.sectionTitle}>SOS Response Timeline</Text>
+                  <View style={s.timeline}>
+                    <View style={s.timelineStep}>
+                      <Ionicons name="checkmark-circle" size={20} color="#10B981" />
+                      <Text style={s.timelineText}>1. GPS High-Accuracy Location Acquired</Text>
+                    </View>
+                    <View style={s.timelineStep}>
+                      <Ionicons name="checkmark-circle" size={20} color="#10B981" />
+                      <Text style={s.timelineText}>2. AI Predictive Threat Assessed</Text>
+                    </View>
+                    <View style={s.timelineStep}>
+                      <Ionicons name="checkmark-circle" size={20} color="#10B981" />
+                      <Text style={s.timelineText}>3. Twilio SMS & Calls Broadcasted</Text>
+                    </View>
+                    <View style={s.timelineStep}>
+                      <Ionicons name="checkmark-circle" size={20} color="#10B981" />
+                      <Text style={s.timelineText}>4. Background Live Tracking Active</Text>
+                    </View>
+                    <View style={s.timelineStep}>
+                      <Ionicons name="sync-circle" size={20} color={Colors.primaryLight} />
+                      <Text style={s.timelineText}>5. Continuous Audio & Photo Evidence Collection</Text>
+                    </View>
+                  </View>
+                </View>
+
+                {/* PROMINENT RESOLVE / I'M SAFE BUTTON */}
+                <TouchableOpacity style={s.resolveBtn} onPress={handleResolveSOS}>
+                  <Ionicons name="shield-checkmark" size={24} color="#fff" />
+                  <Text style={s.resolveBtnText}>I'M SAFE / RESOLVE SOS</Text>
+                </TouchableOpacity>
+              </>
+            )}
           </>
         )}
       </ScrollView>

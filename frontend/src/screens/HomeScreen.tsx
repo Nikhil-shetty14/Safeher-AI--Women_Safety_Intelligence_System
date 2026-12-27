@@ -30,15 +30,16 @@ export default function HomeScreen({ navigation }: any) {
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const slideAnim = useRef(new Animated.Value(30)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
+  const shakeResetTimerRef = useRef<any>(null);
 
   useEffect(() => {
     Animated.parallel([
       Animated.timing(fadeAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
       Animated.timing(slideAnim, { toValue: 0, duration: 500, useNativeDriver: true }),
     ]).start();
-    startPulse();
+    const pulseLoop = startPulse();
     loadData();
-    checkNetwork();
+    const unsubscribeNet = checkNetwork();
 
     const timer = setInterval(() => setCurrentTime(new Date()), 60000);
     
@@ -53,12 +54,19 @@ export default function HomeScreen({ navigation }: any) {
         subscription.remove();
         subscription = null;
       }
+      if (shakeResetTimerRef.current) {
+        clearTimeout(shakeResetTimerRef.current);
+        shakeResetTimerRef.current = null;
+      }
     });
 
     return () => { 
       clearInterval(timer); 
+      pulseLoop.stop();
+      unsubscribeNet?.();
       unsubscribeFocus();
       unsubscribeBlur();
+      if (shakeResetTimerRef.current) clearTimeout(shakeResetTimerRef.current);
       if (subscription) subscription.remove();
     };
   }, [navigation, user]);
@@ -99,7 +107,8 @@ export default function HomeScreen({ navigation }: any) {
       }
 
       // Reset counter after 1.5s of inactivity
-      setTimeout(() => {
+      if (shakeResetTimerRef.current) clearTimeout(shakeResetTimerRef.current);
+      shakeResetTimerRef.current = setTimeout(() => {
         if (Date.now() - lastShake > 1500) {
           localCount = 0;
         }
@@ -110,12 +119,14 @@ export default function HomeScreen({ navigation }: any) {
   };
 
   const startPulse = () => {
-    Animated.loop(
+    const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, { toValue: 1.05, duration: 1500, useNativeDriver: true }),
         Animated.timing(pulseAnim, { toValue: 1, duration: 1500, useNativeDriver: true }),
       ])
-    ).start();
+    );
+    loop.start();
+    return loop;
   };
 
   const loadData = async () => {
@@ -206,7 +217,7 @@ export default function HomeScreen({ navigation }: any) {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor={Colors.background} />
+      <StatusBar barStyle="light-content" />
       <ScrollView
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}
