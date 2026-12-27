@@ -22,18 +22,20 @@ export default function FakeCallScreen({ navigation }: any) {
     Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }).start();
 
     // Pulsing avatar
-    Animated.loop(
+    const pulseLoop = Animated.loop(
       Animated.sequence([
         Animated.timing(avatarPulse, { toValue: 1.12, duration: 800, useNativeDriver: true }),
         Animated.timing(avatarPulse, { toValue: 1, duration: 800, useNativeDriver: true }),
       ])
-    ).start();
+    );
+    pulseLoop.start();
 
     // Vibrate like a real phone ringing
     const vibePattern = [0, 600, 400, 600, 400, 600];
     const vibeInterval = setInterval(() => Vibration.vibrate(vibePattern), 2500);
 
     return () => {
+      pulseLoop.stop();
       clearInterval(vibeInterval);
       clearInterval(timerRef.current);
       Vibration.cancel();
@@ -67,7 +69,7 @@ export default function FakeCallScreen({ navigation }: any) {
 
   return (
     <Animated.View style={[styles.container, { opacity: fadeAnim }]}>
-      <StatusBar barStyle="light-content" backgroundColor="#0A0A0A" />
+      <StatusBar barStyle="light-content" />
 
       {/* Caller Info */}
       <View style={styles.callerSection}>

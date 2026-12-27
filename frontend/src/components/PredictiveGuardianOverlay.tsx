@@ -46,7 +46,8 @@ interface Props {
 }
 
 export default function PredictiveGuardianOverlay({ navigation: navProp }: Props) {
-  const navigation = navProp || useNavigation<any>();
+  const hookNavigation = useNavigation<any>();
+  const navigation = navProp || hookNavigation;
   const { user } = useAuth();
   const { sendLocation, isConnected } = useSocket();
 
@@ -63,18 +64,23 @@ export default function PredictiveGuardianOverlay({ navigation: navProp }: Props
 
   // Pulse animation for warning
   useEffect(() => {
+    let pulseLoop: Animated.CompositeAnimation | null = null;
     if (showWarning) {
-      Animated.loop(
+      pulseLoop = Animated.loop(
         Animated.sequence([
           Animated.timing(pulseAnim, { toValue: 1, duration: 1000, useNativeDriver: true }),
           Animated.timing(pulseAnim, { toValue: 0, duration: 1000, useNativeDriver: true }),
         ])
-      ).start();
+      );
+      pulseLoop.start();
       Animated.spring(slideAnim, { toValue: 0, useNativeDriver: true, tension: 80, friction: 12 }).start();
     } else {
       pulseAnim.setValue(0);
       Animated.timing(slideAnim, { toValue: -120, duration: 300, useNativeDriver: true }).start();
     }
+    return () => {
+      pulseLoop?.stop();
+    };
   }, [showWarning]);
 
   const fetchGuardianPrediction = useCallback(async () => {

@@ -24,7 +24,7 @@ export default function OTPVerifyScreen({ route, navigation }: any) {
   // Attempts left counter (starts at 3)
   const [attemptsLeft, setAttemptsLeft] = useState(3);
   
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const shakeAnim = useRef(new Animated.Value(0)).current;
 
@@ -154,7 +154,7 @@ export default function OTPVerifyScreen({ route, navigation }: any) {
 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor={Colors.background} />
+      <StatusBar barStyle="light-content" />
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <Animated.View style={[styles.inner, { opacity: fadeAnim }]}>
           

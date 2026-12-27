@@ -1,5 +1,5 @@
 import React from 'react';
-import { NavigationContainer } from '@react-navigation/native';
+import { NavigationContainer, DarkTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
@@ -7,6 +7,19 @@ import { View, ActivityIndicator, StyleSheet } from 'react-native';
 
 import { useAuth } from '../context/AuthContext';
 import { Colors } from '../constants/theme';
+
+const SafeHerNavTheme = {
+  ...DarkTheme,
+  colors: {
+    ...DarkTheme.colors,
+    primary: Colors.primary,
+    background: Colors.background,
+    card: Colors.backgroundSecondary,
+    text: Colors.textPrimary,
+    border: Colors.cardBorder,
+    notification: Colors.danger,
+  },
+};
 
 // Screens
 import LoginScreen from '../screens/LoginScreen';
@@ -38,14 +51,14 @@ const Tab = createBottomTabNavigator();
 
 const TabNavigator = () => (
   <Tab.Navigator
+    detachInactiveScreens={false}
     screenOptions={({ route }) => ({
       headerShown: false,
       tabBarHideOnKeyboard: true,
-      // CRITICAL: Keep screens mounted when switching tabs
-      // unmountOnBlur: false keeps MapView alive, freezeOnBlur: false prevents OpenGL context teardown
-      unmountOnBlur: false,
+      // Keep MapView/WebView mounted cleanly across tab switches without OpenGL teardown or blanking
       freezeOnBlur: false,
       lazy: true,
+      sceneStyle: { backgroundColor: Colors.background },
       tabBarStyle: {
         backgroundColor: Colors.backgroundSecondary,
         borderTopColor: Colors.cardBorder,
@@ -118,8 +131,14 @@ export default function AppNavigator() {
   }
 
   return (
-    <NavigationContainer>
-      <Stack.Navigator screenOptions={{ headerShown: false }}>
+    <NavigationContainer theme={SafeHerNavTheme}>
+      <Stack.Navigator
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: Colors.background },
+          animation: 'fade_from_bottom',
+        }}
+      >
         {isAuthenticated ? (
           !isProfileComplete ? (
             <Stack.Screen name="CompleteProfile" component={CompleteProfileScreen} />

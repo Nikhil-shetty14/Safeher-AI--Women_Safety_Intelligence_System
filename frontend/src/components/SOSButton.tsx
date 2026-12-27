@@ -15,24 +15,34 @@ export default function SOSButton({ onPress, onLongPress }: SOSButtonProps) {
   const ripple2 = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
-    const createRipple = (anim: Animated.Value, delay: number) =>
-      Animated.loop(
+    const createRipple = (anim: Animated.Value, delay: number) => {
+      const loop = Animated.loop(
         Animated.sequence([
           Animated.delay(delay),
           Animated.timing(anim, { toValue: 2.2, duration: 2000, useNativeDriver: true }),
           Animated.timing(anim, { toValue: 1, duration: 0, useNativeDriver: true }),
         ])
-      ).start();
+      );
+      loop.start();
+      return loop;
+    };
 
-    createRipple(ripple1, 0);
-    createRipple(ripple2, 1000);
+    const r1 = createRipple(ripple1, 0);
+    const r2 = createRipple(ripple2, 1000);
 
-    Animated.loop(
+    const pulse = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, { toValue: 1.1, duration: 1000, useNativeDriver: true }),
         Animated.timing(pulseAnim, { toValue: 1, duration: 1000, useNativeDriver: true }),
       ])
-    ).start();
+    );
+    pulse.start();
+
+    return () => {
+      r1.stop();
+      r2.stop();
+      pulse.stop();
+    };
   }, []);
 
   return (
